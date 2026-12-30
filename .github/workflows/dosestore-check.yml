@@ -1,0 +1,37 @@
+name: DoseStore type-check test
+on:
+  push:
+    branches: [test/dosestore-ci]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: before, ref: 11723866 }
+          - { name: after, ref: fix/dosestore-type-check-timeout }
+    name: ${{ matrix.name }}
+    env:
+      REF: ${{ matrix.ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: git checkout --detach "$(git rev-parse --verify -q "origin/$REF" || git rev-parse "$REF")" && git log -1 --oneline
+      - run: ls -d /Applications/Xcode*.app; sudo xcode-select -s /Applications/Xcode_26.2.app && xcodebuild -version && xcrun simctl list devices available | grep -i iphone | head
+      - name: Unit tests
+        run: |
+          set -o pipefail
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print([x["udid"] for k in sorted(d) if "iOS-26" in k for x in d[k] if x["name"].startswith("iPhone")][-1])')
+          xcodebuild test -project LoopKit.xcodeproj -scheme Shared -destination "id=$udid" -only-testing:LoopKitTests CODE_SIGNING_ALLOWED=NO > test.log 2>&1 || rc=$?
+          grep -nE "error:|failed \(|Executed [0-9]+ tests|TEST (SUCCEEDED|FAILED)|BUILD FAILED" test.log | tail -40
+          exit ${rc:-0}
+      - name: watchOS build
+        if: always()
+        run: |
+          xcodebuild build -project LoopKit.xcodeproj -scheme Shared-watchOS -destination "generic/platform=watchOS Simulator" CODE_SIGNING_ALLOWED=NO > watch.log 2>&1 || rc=$?
+          grep -nE "error:|BUILD (SUCCEEDED|FAILED)" watch.log | sort -u | tail -20
+          exit ${rc:-0}
